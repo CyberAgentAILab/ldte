@@ -1,5 +1,5 @@
 """
-Simulation script for Distributional Treatment Effects (DTE) estimation under covariate-adaptive randomization.
+Simulation script for Beyond the Average: Distributional Causal Inference under Imperfect Compliance.
 
 This script implements simulations for comparing different DTE estimators:
 - Simple stratified estimator
