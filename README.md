@@ -46,19 +46,14 @@ Example:
 python simulation.py --n 5000 --discrete true
 ```
 
-## Empirical Application with R
-
-### Dependencies
-Necessary R packages and their versions: R version 4.3.1,  `knitr_1.49` `RColorBrewer_1.1-3` `xgboost_1.7.5.1`    `ggplot2_3.5.1`      `dplyr_1.1.2`  `readr_2.1.4` `haven_2.5.3`
+## Empirical Application
 
 ### Data preparation
-To be added.
+Download Oregon Insurance Experiment Data from https://www.nber.org/research/data/oregon-health-insurance-experiment-data. 
 
-### Data analysis
-- Run [empirical_application_OHIE.R](./empirical_application_OHIE.R) to calculate local distributional treatment effects and save the results as figures.
-
-- [functions_LDTE.R](./functions_LDTE.R) contains functions needed to calculate the effects.
-
+```bash
+python oregon.py --data_dir path/to/OHIE_Data
+```
 
 ## Contributors
 

@@ -332,7 +332,7 @@ def main() -> None:
     test_data = generate_data(
         n=10**6, discrete=is_discrete
     )
-    X_test, Y_test, W_test, S_test, Z_test, D_test = (
+    X_test, Y_test, _, S_test, Z_test, D_test = (
         test_data["X"], test_data["Y"], test_data["W"], test_data["strata"], test_data["Z"], test_data["D"]
     )
 

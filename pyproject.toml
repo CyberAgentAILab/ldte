@@ -12,6 +12,12 @@ dependencies = [
   "scikit-learn>=1.7.0",
 ]
 
+
+[dependency-groups]
+dev = [
+  "ruff==0.14.0",
+]
+
 [tool.ruff]
 line-length = 88
 lint.select = ["E", "F", "W", "PLC"]
