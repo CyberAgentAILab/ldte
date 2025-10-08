@@ -177,7 +177,7 @@ def generate_data(data_dir='OHIE_Data'):
        'num_loun_pre_cens_ed', 'charg_tot_pre_ed', 'gender_inp', 'age_inp',
        'health_last12_inp', 'edu_inp'
   ]].values
-  Y = _df_oregon.num_off_cens_ed.values
+  Y = _df_oregon.Y.values
   D = _df_oregon.D.values.astype(float)
   W = _df_oregon.W.values.astype(float)
   S = _df_oregon.numhh_list.values
