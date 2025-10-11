@@ -66,14 +66,6 @@ def merge_ohie_admin_data(data_dir='OHIE_Data'):
     inp = pd.read_stata(Path(data_dir) / 'oregonhie_inperson_vars.dta', convert_categoricals=False)
     print(f"In-person (original): {inp.shape}")
 
-    # Helper function to safely fill NA values (handles categorical variables)
-    def safe_fillna(series, fill_value):
-        if pd.api.types.is_categorical_dtype(series):
-            # Convert categorical to numeric, then fill
-            return pd.to_numeric(series, errors='coerce').fillna(fill_value)
-        else:
-            return series.fillna(fill_value)
-
     # Apply coalesce (fillna) and select specific columns
     inp = inp.assign(
         gender_inp=(inp['gender_inp']),
@@ -163,7 +155,6 @@ def generate_data(data_dir='OHIE_Data'):
   merged_df = merge_ohie_admin_data(data_dir)
   _df_oregon = merged_df.dropna()
   _df_oregon = _df_oregon[_df_oregon.numhh_list < 2]
-  # _df_oregon = _df_oregon[_df_oregon.num_hiun_pre_cens_ed > 0]
   X = _df_oregon[[
        'num_visit_pre_cens_ed',
        'num_hosp_pre_cens_ed', 'num_out_pre_cens_ed', 'num_on_pre_cens_ed',
@@ -182,6 +173,82 @@ def generate_data(data_dir='OHIE_Data'):
   W = _df_oregon.W.values.astype(float)
   S = _df_oregon.numhh_list.values
   return X, D, Y, W, S
+
+def calculate_metrics_and_save(empirical_results, linear_results, xgb_results, locations, output_prefix):
+    """Calculate CI length reductions and save results to CSV."""
+    # Extract estimates and bounds
+    emp_est, emp_upper, emp_lower = empirical_results[0]
+    lin_est, lin_upper, lin_lower = linear_results[0]
+    xgb_est, xgb_upper, xgb_lower = xgb_results[0]
+
+    # Calculate CI lengths
+    emp_ci_length = emp_upper - emp_lower
+    lin_ci_length = lin_upper - lin_lower
+    xgb_ci_length = xgb_upper - xgb_lower
+
+    # Calculate CI length reductions
+    lin_ci_reduction = (1 - lin_ci_length / emp_ci_length) * 100
+    xgb_ci_reduction = (1 - xgb_ci_length / emp_ci_length) * 100
+
+    # For LPTE, results are for intervals between locations, so use locations[1:]
+    # For LDTE, results match locations exactly
+    if len(emp_est) == len(locations) - 1:
+        # LPTE case: results are for intervals
+        result_locations = locations[1:]
+    else:
+        # LDTE case: results match locations
+        result_locations = locations
+
+    # Create results dataframe
+    results_df = pd.DataFrame({
+        'locations': result_locations,
+        'empirical_estimate': emp_est,
+        'empirical_lower': emp_lower,
+        'empirical_upper': emp_upper,
+        'empirical_ci_length': emp_ci_length,
+        'linear_estimate': lin_est,
+        'linear_lower': lin_lower,
+        'linear_upper': lin_upper,
+        'linear_ci_length': lin_ci_length,
+        'xgb_estimate': xgb_est,
+        'xgb_lower': xgb_lower,
+        'xgb_upper': xgb_upper,
+        'xgb_ci_length': xgb_ci_length,
+        'ci_length_reduction_linear_vs_empirical': lin_ci_reduction,
+        'ci_length_reduction_xgb_vs_empirical': xgb_ci_reduction
+    })
+
+    # Save to CSV
+    output_file = f"{output_prefix}_results.csv"
+    results_df.to_csv(output_file, index=False)
+    print(f"Results saved to {output_file}")
+
+    # Print summary statistics
+    print(f"\nAverage CI length reductions for {output_prefix}:")
+    print(f"Linear vs Empirical: {lin_ci_reduction.mean():.2f}%")
+    print(f"XGBoost vs Empirical: {xgb_ci_reduction.mean():.2f}%")
+
+    return results_df
+
+def create_ci_reduction_plot(results_df, locations, title_prefix):
+    """Create CI length reduction plot."""
+    plt.figure(figsize=(10, 6))
+    plt.plot(
+        results_df['locations'], results_df['ci_length_reduction_linear_vs_empirical'],
+        color='blue', marker='o', label='Linear adjustment'
+    )
+    plt.plot(
+        results_df['locations'], results_df['ci_length_reduction_xgb_vs_empirical'],
+        color='red', marker='o', label='XGBoost adjustment'
+    )
+    plt.axhline(y=0, color='black', linewidth=1)
+    plt.title(f"{title_prefix} CI Length Reduction: Adjusted vs Empirical", fontsize=14)
+    plt.xlabel("Number of ED visits", fontsize=12)
+    plt.ylabel("CI Length Reduction (%)", fontsize=12)
+    plt.legend(fontsize=12)
+    plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.show()
 
 def parse_arguments() -> argparse.Namespace:
     """Parse command line arguments."""
@@ -204,6 +271,7 @@ def main():
   treatment_arm = 1
   control_arm = 0
   locations = np.arange(15)
+  # locations = np.linspace(0, 50000, 21)
 
   X, D, Y, Z, S = generate_data(args.data_dir)
 
@@ -218,9 +286,9 @@ def main():
   linear_ldtes.append((beta, upper_bound, lower_bound))
 
   estimator = dte_adj.AdjustedLocalDistributionEstimator(xgb.XGBClassifier(
-                          n_estimators=300,
+                          n_estimators=100,
                           max_depth=3,
-                          learning_rate=0.1,
+                          learning_rate=0.00001,
                           objective='binary:logistic',
                           random_state=42,
                           verbosity=0
@@ -262,12 +330,21 @@ def main():
   # Show the plot
   plt.show()
 
+  # Calculate metrics and save LDTE results
+  ldte_results = calculate_metrics_and_save(
+      empirical_ldtes, linear_ldtes, xgb_ldtes, locations, "oregon_ldte"
+  )
+
+  # Create CI reduction plot for LDTE
+  create_ci_reduction_plot(ldte_results, locations, "LDTE")
+
   # LPTE
   empirical_lptes = []
   linear_lptes = []
   xgb_lptes = []
 
   locations = np.array([ -1, 0, 1, 2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15])
+  # locations = np.linspace(-2500, 50000, 22)
 
   estimator = dte_adj.SimpleLocalDistributionEstimator()
   estimator.fit(X, Z, D, Y, S)
@@ -279,7 +356,14 @@ def main():
   beta, lower_bound, upper_bound  = estimator.predict_lpte(treatment_arm, control_arm, locations)
   linear_lptes.append((beta, upper_bound, lower_bound))
 
-  estimator = dte_adj.AdjustedLocalDistributionEstimator(xgb.XGBRegressor(), folds=2)
+  estimator = dte_adj.AdjustedLocalDistributionEstimator(xgb.XGBRegressor(
+      n_estimators=100,
+      max_depth=3,
+      learning_rate=0.00001,
+      objective='binary:logistic',
+      random_state=42,
+      verbosity=0
+  ), folds=2)
   estimator.fit(X, Z, D, Y, S)
   beta, lower_bound, upper_bound  = estimator.predict_lpte(treatment_arm, control_arm, locations)
   xgb_lptes.append((beta, upper_bound, lower_bound))
@@ -337,6 +421,14 @@ def main():
 
   # Show the plot
   plt.show()
+
+  # Calculate metrics and save LPTE results
+  lpte_results = calculate_metrics_and_save(
+      empirical_lptes, linear_lptes, xgb_lptes, locations, "oregon_lpte"
+  )
+
+  # Create CI reduction plot for LPTE
+  create_ci_reduction_plot(lpte_results, locations, "LPTE")
 
 if __name__ == "__main__":
     main()
