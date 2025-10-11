@@ -10,7 +10,6 @@ import matplotlib.ticker as ticker
 import numpy as np
 import pandas as pd
 from pathlib import Path
-from sklearn.linear_model import LinearRegression, LogisticRegression
 import warnings
 import random
 import xgboost as xgb
@@ -178,16 +177,13 @@ def calculate_metrics_and_save(empirical_results, linear_results, xgb_results, l
     """Calculate CI length reductions and save results to CSV."""
     # Extract estimates and bounds
     emp_est, emp_upper, emp_lower = empirical_results[0]
-    lin_est, lin_upper, lin_lower = linear_results[0]
     xgb_est, xgb_upper, xgb_lower = xgb_results[0]
 
     # Calculate CI lengths
     emp_ci_length = emp_upper - emp_lower
-    lin_ci_length = lin_upper - lin_lower
     xgb_ci_length = xgb_upper - xgb_lower
 
     # Calculate CI length reductions
-    lin_ci_reduction = (1 - lin_ci_length / emp_ci_length) * 100
     xgb_ci_reduction = (1 - xgb_ci_length / emp_ci_length) * 100
 
     # For LPTE, results are for intervals between locations, so use locations[1:]
@@ -206,15 +202,10 @@ def calculate_metrics_and_save(empirical_results, linear_results, xgb_results, l
         'empirical_lower': emp_lower,
         'empirical_upper': emp_upper,
         'empirical_ci_length': emp_ci_length,
-        'linear_estimate': lin_est,
-        'linear_lower': lin_lower,
-        'linear_upper': lin_upper,
-        'linear_ci_length': lin_ci_length,
         'xgb_estimate': xgb_est,
         'xgb_lower': xgb_lower,
         'xgb_upper': xgb_upper,
         'xgb_ci_length': xgb_ci_length,
-        'ci_length_reduction_linear_vs_empirical': lin_ci_reduction,
         'ci_length_reduction_xgb_vs_empirical': xgb_ci_reduction
     })
 
@@ -225,24 +216,19 @@ def calculate_metrics_and_save(empirical_results, linear_results, xgb_results, l
 
     # Print summary statistics
     print(f"\nAverage CI length reductions for {output_prefix}:")
-    print(f"Linear vs Empirical: {lin_ci_reduction.mean():.2f}%")
     print(f"XGBoost vs Empirical: {xgb_ci_reduction.mean():.2f}%")
 
     return results_df
 
 def create_ci_reduction_plot(results_df, locations, title_prefix):
     """Create CI length reduction plot."""
-    plt.figure(figsize=(10, 6))
-    plt.plot(
-        results_df['locations'], results_df['ci_length_reduction_linear_vs_empirical'],
-        color='blue', marker='o', label='Linear adjustment'
-    )
+    plt.figure(figsize=(8, 6))
     plt.plot(
         results_df['locations'], results_df['ci_length_reduction_xgb_vs_empirical'],
-        color='red', marker='o', label='XGBoost adjustment'
+        color='#4CAF50', marker='o', linewidth=2, markersize=6, label='XGBoost vs Empirical'
     )
-    plt.axhline(y=0, color='black', linewidth=1)
-    plt.title(f"{title_prefix} CI Length Reduction: Adjusted vs Empirical", fontsize=14)
+    plt.axhline(y=0, color='black', linestyle='--', alpha=0.5)
+    plt.title(f"{title_prefix} CI Length Reduction: Adjusted vs Empirical", fontsize=14, fontweight='bold')
     plt.xlabel("Number of ED visits", fontsize=12)
     plt.ylabel("CI Length Reduction (%)", fontsize=12)
     plt.legend(fontsize=12)
@@ -265,7 +251,6 @@ def main():
   args = parse_arguments()
   # LDTE
   empirical_ldtes = []
-  linear_ldtes = []
   xgb_ldtes = []
   seed(123)
   treatment_arm = 1
@@ -280,11 +265,6 @@ def main():
   beta, lower_bound, upper_bound  = estimator.predict_ldte(treatment_arm, control_arm, locations)
   empirical_ldtes.append((beta, upper_bound, lower_bound))
 
-  estimator = dte_adj.AdjustedLocalDistributionEstimator(LogisticRegression(), folds=2)
-  estimator.fit(X, Z, D, Y, S)
-  beta, lower_bound, upper_bound  = estimator.predict_ldte(treatment_arm, control_arm, locations)
-  linear_ldtes.append((beta, upper_bound, lower_bound))
-
   estimator = dte_adj.AdjustedLocalDistributionEstimator(xgb.XGBClassifier(
                           n_estimators=100,
                           max_depth=3,
@@ -292,37 +272,35 @@ def main():
                           objective='binary:logistic',
                           random_state=42,
                           verbosity=0
-                      ), folds=2)
+                      ), folds=5)
   estimator.fit(X, Z, D, Y, S)
   beta, lower_bound, upper_bound  = estimator.predict_ldte(treatment_arm, control_arm, locations)
   xgb_ldtes.append((beta, upper_bound, lower_bound))
 
-  # Create figure with 3 subplots in a row
-  _, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(15, 5))
+  # Create figure with 2 subplots in a row
+  _, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
 
-  # First subplot - Empirical DTE
-  ax1.plot(locations, empirical_ldtes[0][0], label="empirical", color="green")
-  ax1.fill_between(locations, empirical_ldtes[0][1], empirical_ldtes[0][2], alpha=0.3, color="green")
-  ax1.set_title("Empirical LDTE")
-  ax1.set_xlabel("Number of ED visits")
-  ax1.set_ylabel("Probability")
+  # First subplot - Empirical LDTE
+  ax1.plot(locations, empirical_ldtes[0][0], color="#D81B60", linewidth=2)
+  ax1.fill_between(locations, empirical_ldtes[0][1], empirical_ldtes[0][2],
+                   alpha=0.3, color="#D81B60")
+  ax1.axhline(y=0, color='black', linestyle='--', alpha=0.5)
+  ax1.set_title("Empirical LDTE", fontsize=14, fontweight='bold')
+  ax1.set_xlabel("Number of ED visits", fontsize=12)
+  ax1.set_ylabel("Probability", fontsize=12)
   ax1.grid(True, alpha=0.3)
+  ax1.set_ylim(-0.25, 0.05)
 
-  # Second subplot - Linear Adjusted DTE
-  ax2.plot(locations, linear_ldtes[0][0], label="linear", color="blue")
-  ax2.fill_between(locations, linear_ldtes[0][1], linear_ldtes[0][2], alpha=0.3, color="blue")
-  ax2.set_title("Linear Adjusted LDTE")
-  ax2.set_xlabel("Number of ED visits")
-  ax2.set_ylabel("Probability")
+  # Second subplot - XGB Adjusted LDTE
+  ax2.plot(locations, xgb_ldtes[0][0], color="#4CAF50", linewidth=2)
+  ax2.fill_between(locations, xgb_ldtes[0][1], xgb_ldtes[0][2],
+                   alpha=0.3, color="#4CAF50")
+  ax2.axhline(y=0, color='black', linestyle='--', alpha=0.5)
+  ax2.set_title("Adjusted LDTE", fontsize=14, fontweight='bold')
+  ax2.set_xlabel("Number of ED visits", fontsize=12)
+  ax2.set_ylabel("Probability", fontsize=12)
   ax2.grid(True, alpha=0.3)
-
-  # Third subplot - XGB Adjusted DTE
-  ax3.plot(locations, xgb_ldtes[0][0], label="XGB", color="red")
-  ax3.fill_between(locations, xgb_ldtes[0][1], xgb_ldtes[0][2], alpha=0.3, color="red")
-  ax3.set_title("XGBoost Adjusted LDTE")
-  ax3.set_xlabel("Number of ED visits")
-  ax3.set_ylabel("Probability")
-  ax3.grid(True, alpha=0.3)
+  ax2.set_ylim(-0.25, 0.05)
 
   # Adjust layout to prevent overlap
   plt.tight_layout()
@@ -330,17 +308,13 @@ def main():
   # Show the plot
   plt.show()
 
-  # Calculate metrics and save LDTE results
-  ldte_results = calculate_metrics_and_save(
-      empirical_ldtes, linear_ldtes, xgb_ldtes, locations, "oregon_ldte"
+  # Calculate metrics and save LDTE results (pass None for linear results)
+  calculate_metrics_and_save(
+      empirical_ldtes, None, xgb_ldtes, locations, "oregon_ldte"
   )
-
-  # Create CI reduction plot for LDTE
-  create_ci_reduction_plot(ldte_results, locations, "LDTE")
 
   # LPTE
   empirical_lptes = []
-  linear_lptes = []
   xgb_lptes = []
 
   locations = np.array([ -1, 0, 1, 2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15])
@@ -351,11 +325,6 @@ def main():
   beta, lower_bound, upper_bound  = estimator.predict_lpte(treatment_arm, control_arm, locations)
   empirical_lptes.append((beta, upper_bound, lower_bound))
 
-  estimator = dte_adj.AdjustedLocalDistributionEstimator(LinearRegression(), folds=2)
-  estimator.fit(X, Z, D, Y, S)
-  beta, lower_bound, upper_bound  = estimator.predict_lpte(treatment_arm, control_arm, locations)
-  linear_lptes.append((beta, upper_bound, lower_bound))
-
   estimator = dte_adj.AdjustedLocalDistributionEstimator(xgb.XGBRegressor(
       n_estimators=100,
       max_depth=3,
@@ -363,58 +332,54 @@ def main():
       objective='binary:logistic',
       random_state=42,
       verbosity=0
-  ), folds=2)
+  ), folds=5)
   estimator.fit(X, Z, D, Y, S)
   beta, lower_bound, upper_bound  = estimator.predict_lpte(treatment_arm, control_arm, locations)
   xgb_lptes.append((beta, upper_bound, lower_bound))
 
-  # Create figure with 3 subplots in a row
-  _, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(15, 5))
+  # Create figure with 2 subplots in a row
+  _, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
 
-  # First subplot - Empirical PTE
-  ax1.bar(locations[1:], empirical_lptes[0][0],
-          width=locations[1:]-locations[:-1],
-          color="green",
+  # First subplot - Empirical LPTE
+  bar_positions = locations[1:]
+  bar_widths = locations[1:] - locations[:-1]
+
+  ax1.bar(bar_positions, empirical_lptes[0][0],
+          width=bar_widths,
+          color="#D81B60",
+          alpha=0.7,
           yerr=[
               empirical_lptes[0][1]-empirical_lptes[0][0],
               empirical_lptes[0][0]-empirical_lptes[0][2],
           ],
-          capsize=5)
+          capsize=3,
+          error_kw={'color': 'black', 'linewidth': 1})
+  ax1.axhline(y=0, color='black', linestyle='--', alpha=0.5)
   ax1.yaxis.set_major_formatter(ticker.FormatStrFormatter('%.2f'))
-  ax1.set_title("Empirical LPTE")
-  ax1.set_xlabel("Number of ED visits")
-  ax1.set_ylabel("Probability")
+  ax1.set_title("Empirical LPTE", fontsize=14, fontweight='bold')
+  ax1.set_xlabel("Number of ED visits", fontsize=12)
+  ax1.set_ylabel("Probability", fontsize=12)
   ax1.grid(True, alpha=0.3)
+  ax1.set_ylim(-0.25, 0.15)
 
-  # Second subplot - Linear Adjusted PTE
-  ax2.bar(locations[1:], linear_lptes[0][0],
-          width=locations[1:]-locations[:-1],
-          color="blue",
-          yerr=[
-              linear_lptes[0][1]-linear_lptes[0][0],
-              linear_lptes[0][0]-linear_lptes[0][2],
-          ],
-          capsize=5)
-  ax2.yaxis.set_major_formatter(ticker.FormatStrFormatter('%.2f'))
-  ax2.set_title("Linear Adjusted LPTE")
-  ax2.set_xlabel("Number of ED visits")
-  ax2.set_ylabel("Probability")
-  ax2.grid(True, alpha=0.3)
-
-  # Third subplot - XGB Adjusted PTE
-  ax3.bar(locations[1:], xgb_lptes[0][0],
-          width=locations[1:]-locations[:-1],
-          color="red",
+  # Second subplot - XGB Adjusted LPTE
+  ax2.bar(bar_positions, xgb_lptes[0][0],
+          width=bar_widths,
+          color="#4CAF50",
+          alpha=0.7,
           yerr=[
               xgb_lptes[0][1]-xgb_lptes[0][0],
               xgb_lptes[0][0]-xgb_lptes[0][2],
           ],
-          capsize=5)
-  ax3.yaxis.set_major_formatter(ticker.FormatStrFormatter('%.2f'))
-  ax3.set_title("XGB Adjusted LPTE")
-  ax3.set_xlabel("Number of ED visits")
-  ax3.set_ylabel("Probability")
-  ax3.grid(True, alpha=0.3)
+          capsize=3,
+          error_kw={'color': 'black', 'linewidth': 1})
+  ax2.axhline(y=0, color='black', linestyle='--', alpha=0.5)
+  ax2.yaxis.set_major_formatter(ticker.FormatStrFormatter('%.2f'))
+  ax2.set_title("Adjusted LPTE", fontsize=14, fontweight='bold')
+  ax2.set_xlabel("Number of ED visits", fontsize=12)
+  ax2.set_ylabel("Probability", fontsize=12)
+  ax2.grid(True, alpha=0.3)
+  ax2.set_ylim(-0.25, 0.15)
 
   # Adjust layout to prevent overlap
   plt.tight_layout()
@@ -422,13 +387,10 @@ def main():
   # Show the plot
   plt.show()
 
-  # Calculate metrics and save LPTE results
-  lpte_results = calculate_metrics_and_save(
-      empirical_lptes, linear_lptes, xgb_lptes, locations, "oregon_lpte"
+  # Calculate metrics and save LPTE results (pass None for linear results)
+  calculate_metrics_and_save(
+      empirical_lptes, None, xgb_lptes, locations, "oregon_lpte"
   )
-
-  # Create CI reduction plot for LPTE
-  create_ci_reduction_plot(lpte_results, locations, "LPTE")
 
 if __name__ == "__main__":
     main()
