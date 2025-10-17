@@ -150,8 +150,7 @@ def merge_ohie_admin_data(data_dir='OHIE_Data'):
 
     return dat
 
-def generate_data(data_dir='OHIE_Data'):
-  merged_df = merge_ohie_admin_data(data_dir)
+def generate_data(merged_df, bootstrap=False):
   _df_oregon = merged_df.dropna()
   _df_oregon = _df_oregon[_df_oregon.numhh_list < 2]
   X = _df_oregon[[
@@ -171,13 +170,59 @@ def generate_data(data_dir='OHIE_Data'):
   D = _df_oregon.D.values.astype(float)
   W = _df_oregon.W.values.astype(float)
   S = _df_oregon.numhh_list.values
+
+  if bootstrap:
+    indexes = np.arange(len(X))
+    for s in np.unique(S):
+        mask = S == s
+        bootstrap_indexes = np.random.choice(indexes[mask], size=len(X[mask]), replace=True)
+        X[mask] = X[bootstrap_indexes]
+        D[mask] = D[bootstrap_indexes]
+        Y[mask] = Y[bootstrap_indexes]
+        W[mask] = W[bootstrap_indexes]
+        S[mask] = S[bootstrap_indexes]
+
   return X, D, Y, W, S
+
+def run_bootstrap_analysis(data_dir, estimator_func, prediction_method, locations, n_bootstrap=200):
+    """Run bootstrap analysis to compute confidence intervals."""
+    bootstrap_results = []
+    treatment_arm = 1
+    control_arm = 0
+
+    print(f"Running {n_bootstrap} bootstrap iterations...")
+    merged_df = merge_ohie_admin_data(data_dir)
+    for i in range(n_bootstrap):
+        if i % 50 == 0:
+            print(f"Bootstrap iteration {i}/{n_bootstrap}")
+
+        # Generate bootstrap sample
+        X, D, Y, Z, S = generate_data(merged_df, bootstrap=True)
+
+        # Fit estimator and predict
+        estimator = estimator_func()
+        estimator.fit(X, Z, D, Y, S)
+
+        if prediction_method == 'ldte':
+            beta, _, _ = estimator.predict_ldte(treatment_arm, control_arm, locations)
+        else:  # lpte
+            beta, _, _ = estimator.predict_lpte(treatment_arm, control_arm, locations)
+
+        bootstrap_results.append(beta)
+
+    # Calculate bootstrap confidence intervals
+    bootstrap_results = np.array(bootstrap_results)
+    lower_ci = np.percentile(bootstrap_results, 2.5, axis=0)
+    upper_ci = np.percentile(bootstrap_results, 97.5, axis=0)
+    mean_estimate = np.mean(bootstrap_results, axis=0)
+
+    return mean_estimate, upper_ci, lower_ci
 
 def calculate_metrics_and_save(empirical_results, linear_results, xgb_results, locations, output_prefix):
     """Calculate CI length reductions and save results to CSV."""
     # Extract estimates and bounds
-    emp_est, emp_upper, emp_lower = empirical_results[0]
-    xgb_est, xgb_upper, xgb_lower = xgb_results[0]
+    emp_est, emp_upper, emp_lower = empirical_results
+    xgb_est, xgb_upper, xgb_lower = xgb_results
 
     # Calculate CI lengths
     emp_ci_length = emp_upper - emp_lower
@@ -210,7 +255,7 @@ def calculate_metrics_and_save(empirical_results, linear_results, xgb_results, l
     })
 
     # Save to CSV
-    output_file = f"{output_prefix}_results.csv"
+    output_file = f"{output_prefix}_bootstrap_results.csv"
     results_df.to_csv(output_file, index=False)
     print(f"Results saved to {output_file}")
 
@@ -249,40 +294,45 @@ def parse_arguments() -> argparse.Namespace:
 
 def main():
   args = parse_arguments()
-  # LDTE
-  empirical_ldtes = []
-  xgb_ldtes = []
   seed(123)
-  treatment_arm = 1
-  control_arm = 0
   locations = np.arange(15)
-  # locations = np.linspace(0, 50000, 21)
 
-  X, D, Y, Z, S = generate_data(args.data_dir)
+  # Define estimator functions for bootstrap
+  def empirical_estimator():
+      return dte_adj.SimpleLocalDistributionEstimator()
 
-  estimator = dte_adj.SimpleLocalDistributionEstimator()
-  estimator.fit(X, Z, D, Y, S)
-  beta, lower_bound, upper_bound  = estimator.predict_ldte(treatment_arm, control_arm, locations)
-  empirical_ldtes.append((beta, upper_bound, lower_bound))
+  def xgb_estimator():
+      return dte_adj.AdjustedLocalDistributionEstimator(xgb.XGBClassifier(
+          n_estimators=300,
+          max_depth=3,
+          learning_rate=0.1,
+          objective='binary:logistic',
+          random_state=42,
+          verbosity=0
+      ), folds=5)
 
-  estimator = dte_adj.AdjustedLocalDistributionEstimator(xgb.XGBClassifier(
-                          n_estimators=100,
-                          max_depth=3,
-                          learning_rate=0.00001,
-                          objective='binary:logistic',
-                          random_state=42,
-                          verbosity=0
-                      ), folds=5)
-  estimator.fit(X, Z, D, Y, S)
-  beta, lower_bound, upper_bound  = estimator.predict_ldte(treatment_arm, control_arm, locations)
-  xgb_ldtes.append((beta, upper_bound, lower_bound))
+  # LDTE Bootstrap Analysis
+  print("=== LDTE Analysis with Bootstrap CIs ===")
+
+  # Run bootstrap for empirical estimator
+  print("Bootstrap analysis for Empirical LDTE...")
+  empirical_ldtes = run_bootstrap_analysis(
+      args.data_dir, empirical_estimator, 'ldte', locations, n_bootstrap=500
+  )
+
+  # Run bootstrap for XGBoost estimator
+  print("Bootstrap analysis for XGBoost LDTE...")
+  xgb_ldtes = run_bootstrap_analysis(
+      args.data_dir, xgb_estimator, 'ldte', locations, n_bootstrap=500
+  )
 
   # Create figure with 2 subplots in a row
   _, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
 
   # First subplot - Empirical LDTE
-  ax1.plot(locations, empirical_ldtes[0][0], color="#D81B60", linewidth=2)
-  ax1.fill_between(locations, empirical_ldtes[0][1], empirical_ldtes[0][2],
+  emp_est, emp_upper, emp_lower = empirical_ldtes
+  ax1.plot(locations, emp_est, color="#D81B60", linewidth=2)
+  ax1.fill_between(locations, emp_upper, emp_lower,
                    alpha=0.3, color="#D81B60")
   ax1.axhline(y=0, color='black', linestyle='--', alpha=0.5)
   ax1.set_title("Empirical LDTE", fontsize=14, fontweight='bold')
@@ -292,8 +342,9 @@ def main():
   ax1.set_ylim(-0.25, 0.05)
 
   # Second subplot - XGB Adjusted LDTE
-  ax2.plot(locations, xgb_ldtes[0][0], color="#4CAF50", linewidth=2)
-  ax2.fill_between(locations, xgb_ldtes[0][1], xgb_ldtes[0][2],
+  xgb_est, xgb_upper, xgb_lower = xgb_ldtes
+  ax2.plot(locations, xgb_est, color="#4CAF50", linewidth=2)
+  ax2.fill_between(locations, xgb_upper, xgb_lower,
                    alpha=0.3, color="#4CAF50")
   ax2.axhline(y=0, color='black', linestyle='--', alpha=0.5)
   ax2.set_title("Adjusted LDTE", fontsize=14, fontweight='bold')
@@ -308,34 +359,37 @@ def main():
   # Show the plot
   plt.show()
 
-  # Calculate metrics and save LDTE results (pass None for linear results)
+  # Calculate metrics and save LDTE results
   calculate_metrics_and_save(
       empirical_ldtes, None, xgb_ldtes, locations, "oregon_ldte"
   )
 
-  # LPTE
-  empirical_lptes = []
-  xgb_lptes = []
+  # LPTE Bootstrap Analysis
+  print("\n=== LPTE Analysis with Bootstrap CIs ===")
 
   locations = np.array([ -1, 0, 1, 2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15])
-  # locations = np.linspace(-2500, 50000, 22)
 
-  estimator = dte_adj.SimpleLocalDistributionEstimator()
-  estimator.fit(X, Z, D, Y, S)
-  beta, lower_bound, upper_bound  = estimator.predict_lpte(treatment_arm, control_arm, locations)
-  empirical_lptes.append((beta, upper_bound, lower_bound))
+  def xgb_regressor_estimator():
+      return dte_adj.AdjustedLocalDistributionEstimator(xgb.XGBRegressor(
+          n_estimators=300,
+          max_depth=3,
+          learning_rate=0.1,
+          objective='binary:logistic',
+          random_state=42,
+          verbosity=0
+      ), folds=5)
 
-  estimator = dte_adj.AdjustedLocalDistributionEstimator(xgb.XGBRegressor(
-      n_estimators=100,
-      max_depth=3,
-      learning_rate=0.00001,
-      objective='binary:logistic',
-      random_state=42,
-      verbosity=0
-  ), folds=5)
-  estimator.fit(X, Z, D, Y, S)
-  beta, lower_bound, upper_bound  = estimator.predict_lpte(treatment_arm, control_arm, locations)
-  xgb_lptes.append((beta, upper_bound, lower_bound))
+  # Run bootstrap for empirical estimator
+  print("Bootstrap analysis for Empirical LPTE...")
+  empirical_lptes = run_bootstrap_analysis(
+      args.data_dir, empirical_estimator, 'lpte', locations, n_bootstrap=500
+  )
+
+  # Run bootstrap for XGBoost estimator
+  print("Bootstrap analysis for XGBoost LPTE...")
+  xgb_lptes = run_bootstrap_analysis(
+      args.data_dir, xgb_regressor_estimator, 'lpte', locations, n_bootstrap=500
+  )
 
   # Create figure with 2 subplots in a row
   _, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
@@ -344,13 +398,14 @@ def main():
   bar_positions = locations[1:]
   bar_widths = locations[1:] - locations[:-1]
 
-  ax1.bar(bar_positions, empirical_lptes[0][0],
+  emp_est, emp_upper, emp_lower = empirical_lptes
+  ax1.bar(bar_positions, emp_est,
           width=bar_widths,
           color="#D81B60",
           alpha=0.7,
           yerr=[
-              empirical_lptes[0][1]-empirical_lptes[0][0],
-              empirical_lptes[0][0]-empirical_lptes[0][2],
+              emp_upper - emp_est,
+              emp_est - emp_lower,
           ],
           capsize=3,
           error_kw={'color': 'black', 'linewidth': 1})
@@ -363,13 +418,14 @@ def main():
   ax1.set_ylim(-0.25, 0.15)
 
   # Second subplot - XGB Adjusted LPTE
-  ax2.bar(bar_positions, xgb_lptes[0][0],
+  xgb_est, xgb_upper, xgb_lower = xgb_lptes
+  ax2.bar(bar_positions, xgb_est,
           width=bar_widths,
           color="#4CAF50",
           alpha=0.7,
           yerr=[
-              xgb_lptes[0][1]-xgb_lptes[0][0],
-              xgb_lptes[0][0]-xgb_lptes[0][2],
+              xgb_upper - xgb_est,
+              xgb_est - xgb_lower,
           ],
           capsize=3,
           error_kw={'color': 'black', 'linewidth': 1})
@@ -387,7 +443,7 @@ def main():
   # Show the plot
   plt.show()
 
-  # Calculate metrics and save LPTE results (pass None for linear results)
+  # Calculate metrics and save LPTE results
   calculate_metrics_and_save(
       empirical_lptes, None, xgb_lptes, locations, "oregon_lpte"
   )
