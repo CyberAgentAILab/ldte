@@ -52,7 +52,7 @@ python simulation.py --n 5000 --discrete true
 Download Oregon Insurance Experiment Data from https://www.nber.org/research/data/oregon-health-insurance-experiment-data. 
 
 ```bash
-python oregon.py --data_dir path/to/OHIE_Data
+python oregon.py --data_dir path/to/OHIE_Data --n_bootstrap 50
 ```
 
 ## Contributors
