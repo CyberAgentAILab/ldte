@@ -146,8 +146,6 @@ def merge_ohie_admin_data(data_dir='OHIE_Data'):
     key_vars = ['Y', 'D', 'W']
     print(dat[key_vars].describe())
 
-    # dat = dat.dropna()
-
     return dat
 
 def generate_data(merged_df, bootstrap=False):
