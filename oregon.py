@@ -288,6 +288,10 @@ def parse_arguments() -> argparse.Namespace:
         "--data_dir", type=str, default="OHIE_Data",
         help="Data directory (default: OHIE_Data)"
     )
+    parser.add_argument(
+        "--n_bootstrap", type=int, default=500,
+        help="Number of bootstrap iterations (default: 500)"
+    )
     return parser.parse_args()
 
 def main():
@@ -315,13 +319,13 @@ def main():
   # Run bootstrap for empirical estimator
   print("Bootstrap analysis for Empirical LDTE...")
   empirical_ldtes = run_bootstrap_analysis(
-      args.data_dir, empirical_estimator, 'ldte', locations, n_bootstrap=500
+      args.data_dir, empirical_estimator, 'ldte', locations, n_bootstrap=args.n_bootstrap
   )
 
   # Run bootstrap for XGBoost estimator
   print("Bootstrap analysis for XGBoost LDTE...")
   xgb_ldtes = run_bootstrap_analysis(
-      args.data_dir, xgb_estimator, 'ldte', locations, n_bootstrap=500
+      args.data_dir, xgb_estimator, 'ldte', locations, n_bootstrap=args.n_bootstrap
   )
 
   # Create figure with 2 subplots in a row
@@ -380,13 +384,13 @@ def main():
   # Run bootstrap for empirical estimator
   print("Bootstrap analysis for Empirical LPTE...")
   empirical_lptes = run_bootstrap_analysis(
-      args.data_dir, empirical_estimator, 'lpte', locations, n_bootstrap=500
+      args.data_dir, empirical_estimator, 'lpte', locations, n_bootstrap=args.n_bootstrap
   )
 
   # Run bootstrap for XGBoost estimator
   print("Bootstrap analysis for XGBoost LPTE...")
   xgb_lptes = run_bootstrap_analysis(
-      args.data_dir, xgb_regressor_estimator, 'lpte', locations, n_bootstrap=500
+      args.data_dir, xgb_regressor_estimator, 'lpte', locations, n_bootstrap=args.n_bootstrap
   )
 
   # Create figure with 2 subplots in a row
