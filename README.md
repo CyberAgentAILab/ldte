@@ -57,5 +57,5 @@ python oregon.py --data_dir path/to/OHIE_Data --n_bootstrap 50
 
 ## Contributors
 
-- Undral Byambadalai (undral_byambadalai@cyberagent.co.jp)
+- Undral Byambadalai (undral21@gmail.com)
 - Tomu Hirata (tomu.hirata@databricks.com)
